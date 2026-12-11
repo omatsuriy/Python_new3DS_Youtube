@@ -1,0 +1,11 @@
+[project]
+name = "python-3dssite"
+version = "0.1.0"
+description = "Add your description here"
+readme = "README.md"
+requires-python = ">=3.14"
+dependencies = [
+    "flask",
+    "imageio-ffmpeg>=0.6.0",
+    "yt-dlp>=2026.8.19",
+]

@@ -1,0 +1,27 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>{{ page_title }}</title>
+  <style>
+    body { margin: 0; background: #000; color: #fff; text-align: center; font-family: sans-serif; }
+    video { width: 100%; max-width: 400px; height: auto; background: #000; }
+    .nav { padding: 8px; font-size: 13px; }
+    a { color: #6cf; margin: 0 8px; }
+  </style>
+</head>
+<body>
+  <video id="player" src="{{ stream_url }}" controls autoplay></video>
+  <div class="nav">
+    <a href="/stop">← 配信停止して戻る</a>
+  </div>
+
+  <script>
+    var video = document.getElementById("player");
+    video.addEventListener("error", function() {
+      alert("映像の読み込みに失敗しました。数秒後に再読み込みしてください。");
+    }, false);
+  </script>
+</body>
+</html>

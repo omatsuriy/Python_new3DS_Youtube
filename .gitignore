@@ -1,0 +1,18 @@
+# Python-generated files
+__pycache__/
+*.py[oc]
+build/
+dist/
+wheels/
+*.egg-info
+
+yt_feed_profile/
+*.log
+
+# Virtual environments
+.venv
+*.py[cod]
+*$py.class
+
+# 各ユーザが作成する
+.env
