@@ -536,7 +536,7 @@ def run_youtube_stream(video_id, output_dir, stop_event):
                     "--autoplay-policy=no-user-gesture-required",
                     "--force-device-scale-factor=1",
                     "--high-dpi-support=1",
-                    "--disable-accelerated-video-decode",
+                    #"--disable-accelerated-video-decode",
                     "--disable-background-timer-throttling",
                     "--disable-backgrounding-occluded-windows",
                     "--disable-renderer-backgrounding",
