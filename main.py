@@ -346,6 +346,8 @@ def thumbnail_proxy(video_id):
 
 @app.route("/embed_host/<video_id>")
 def embed_host(video_id):
+    if not VIDEO_ID_RE.fullmatch(video_id):
+        return "", 400
     """
     YouTube IFrame Player API を全画面表示するホストHTMLを返す。
     - 裏画面化による再生停止を防ぐため visibilityState を常に visible として扱う
@@ -514,7 +516,6 @@ def pipe_writer_loop(frame_state, frame_lock, first_frame_event, proc, stop_even
 def run_youtube_stream(video_id, output_dir, stop_event):
     """
     Playwrightで専用ブラウザウィンドウを起動し、CDP Screencast経由で640x360映像を取得してHLS化する。
-    - --disable-accelerated-video-decode によりGPU動画テクスチャの競合（黒画面化）を回避
     - --enable-automation を除外してプレーヤー側の自動操作検知エラーを防止
     - 配信終了時は専用プロファイルと一時セグメントを即座に削除
     """
@@ -536,7 +537,6 @@ def run_youtube_stream(video_id, output_dir, stop_event):
                     "--autoplay-policy=no-user-gesture-required",
                     "--force-device-scale-factor=1",
                     "--high-dpi-support=1",
-                    #"--disable-accelerated-video-decode",
                     "--disable-background-timer-throttling",
                     "--disable-backgrounding-occluded-windows",
                     "--disable-renderer-backgrounding",
