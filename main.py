@@ -689,8 +689,8 @@ def run_desktop_stream(output_dir, stop_event):
 # Flask Web ルーティング・サーバー起動
 # ==============================================================================
 
-def wait_for_m3u8(m3u8_file, timeout_sec=15):
-    """FFmpegが最初のHLSプレイリスト(.m3u8)を生成するまで最大15秒待機する"""
+def wait_for_m3u8(m3u8_file, timeout_sec=20):
+    """FFmpegが最初のHLSプレイリスト(.m3u8)を生成するまで最大20秒待機する"""
     for _ in range(int(timeout_sec * 2)):
         if m3u8_file.exists():
             return True
