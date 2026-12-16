@@ -269,7 +269,7 @@ def append_audio_and_hls_args(ffmpeg_cmd, m3u8_path, video_filter=None):
     FFmpegコマンドに音声入力とNew 3DS向けのHLS出力オプションを付与する。
     - 映像: H.264 baseline@L3.1 / yuv420p / 30fps（New 3DSハードウェアデコーダ上限に準拠）
     - 音声: AAC-LC 44.1kHz ステレオ（AUDIO_DEVICE未設定時は無音トラックを自動生成）
-    - 配信: 2秒単位のTSセグメントを直近4本だけ保持し、古いセグメントは自動削除
+    - 配信: 2秒単位のTSセグメントを直近8本（16秒分）保持し、古いセグメントは自動削除
     """
     if AUDIO_DEVICE:
         ffmpeg_cmd.extend([
@@ -300,13 +300,14 @@ def append_audio_and_hls_args(ffmpeg_cmd, m3u8_path, video_filter=None):
         "-bufsize", "1600k",
         "-r", "30",
         "-g", "60",
+        "-af", "aresample=async=1000",
         "-c:a", "aac",
         "-b:a", "128k",
         "-ar", "44100",
         "-ac", "2",
         "-f", "hls",
         "-hls_time", "2",
-        "-hls_list_size", "4",
+        "-hls_list_size", "8",
         "-hls_flags", "delete_segments",
         str(m3u8_path),
     ])
@@ -346,13 +347,14 @@ def thumbnail_proxy(video_id):
 
 @app.route("/embed_host/<video_id>")
 def embed_host(video_id):
-    if not VIDEO_ID_RE.fullmatch(video_id):
-        return "", 400
     """
     YouTube IFrame Player API を全画面表示するホストHTMLを返す。
     - 裏画面化による再生停止を防ぐため visibilityState を常に visible として扱う
     - HTML5プレーヤーエラー(code=5)等でストリームが途絶えた場合は停止位置から自動再ロードする
     """
+    if not VIDEO_ID_RE.fullmatch(video_id):
+        return "", 400
+
     return f"""<!DOCTYPE html>
 <html lang="ja">
 <head>
@@ -489,33 +491,48 @@ def turn_off_subtitles_if_enabled(page):
             pass
 
 
-def pipe_writer_loop(frame_state, frame_lock, first_frame_event, proc, stop_event, writer_stop):
-    """CDPから受け取った最新JPEGフレームを30fpsの一定間隔でFFmpegのstdinへ書き込む"""
-    if not first_frame_event.wait(timeout=10.0):
-        return
+def pipe_writer_loop(frame_state, frame_lock, proc, stop_event, writer_stop):
+    """CDPから受け取った最新JPEGフレームを30fps間隔でFFmpegのstdinへ書き込む"""
+    has_winmm = False
+    try:
+        ctypes.windll.winmm.timeBeginPeriod(1)
+        has_winmm = True
+    except Exception:
+        pass
 
     frame_interval = 1.0 / 30.0
-    while not stop_event.is_set() and not writer_stop.is_set() and proc.poll() is None:
-        t0 = time.perf_counter()
-        with frame_lock:
-            jpeg_bytes = frame_state["jpeg"]
+    next_frame_time = time.perf_counter()
+    try:
+        while not stop_event.is_set() and not writer_stop.is_set() and proc.poll() is None:
+            with frame_lock:
+                jpeg_bytes = frame_state["jpeg"]
 
-        if jpeg_bytes:
+            if jpeg_bytes:
+                try:
+                    proc.stdin.write(jpeg_bytes)
+                    proc.stdin.flush()
+                except Exception:
+                    break
+
+            next_frame_time += frame_interval
+            now = time.perf_counter()
+            sleep_time = next_frame_time - now
+            if sleep_time > 0:
+                time.sleep(sleep_time)
+            elif now - next_frame_time > 0.1:
+                next_frame_time = now
+    finally:
+        if has_winmm:
             try:
-                proc.stdin.write(jpeg_bytes)
-                proc.stdin.flush()
+                ctypes.windll.winmm.timeEndPeriod(1)
             except Exception:
-                break
-
-        elapsed = time.perf_counter() - t0
-        sleep_time = frame_interval - elapsed
-        if sleep_time > 0:
-            time.sleep(sleep_time)
+                pass
 
 
 def run_youtube_stream(video_id, output_dir, stop_event):
     """
     Playwrightで専用ブラウザウィンドウを起動し、CDP Screencast経由で400x224映像を取得してHLS化する。
+    - 最初の映像フレームが届いてからFFmpegを起動し、映像と音声の開始タイミングを一致させる
     - --enable-automation を除外してプレーヤー側の自動操作検知エラーを防止
     - 配信終了時は専用プロファイルと一時セグメントを即座に削除
     """
@@ -544,7 +561,7 @@ def run_youtube_stream(video_id, output_dir, stop_event):
                     "--disable-features=CalculateNativeWinOcclusion,BackgroundVideoTrackOptimization",
                     f"--app={host_url}",
                     "--window-position=20,20",
-                    "--window-size=680,420",
+                    "--window-size=440,280",
                 ]
             )
             context.add_init_script(
@@ -585,17 +602,30 @@ def run_youtube_stream(video_id, output_dir, stop_event):
                 "quality": 85,
                 "maxWidth": target_w,
                 "maxHeight": target_h,
-                "everyNthFrame": 2,
+                "everyNthFrame": 1,
             })
+
+            # 最初の映像フレームが届くまで待機してからFFmpegを起動（初期音ズレ防止）
+            wait_deadline = time.time() + 10.0
+            while not first_frame_event.is_set() and not stop_event.is_set() and time.time() < wait_deadline:
+                page.wait_for_timeout(50)
+
+            if stop_event.is_set() or not first_frame_event.is_set():
+                try:
+                    cdp.send("Page.stopScreencast")
+                except Exception:
+                    pass
+                context.close()
+                return
 
             ffmpeg_cmd = [
                 FFMPEG_PATH,
                 "-y",
                 "-loglevel", "warning",
-                "-use_wallclock_as_timestamps", "1",
+                "-thread_queue_size", "512",
                 "-f", "image2pipe",
                 "-vcodec", "mjpeg",
-                "-r", "30",
+                "-framerate", "30",
                 "-i", "pipe:0",
             ]
             append_audio_and_hls_args(ffmpeg_cmd, m3u8_path)
@@ -606,7 +636,7 @@ def run_youtube_stream(video_id, output_dir, stop_event):
             writer_stop = threading.Event()
             writer_thread = threading.Thread(
                 target=pipe_writer_loop,
-                args=(frame_state, frame_lock, first_frame_event, proc, stop_event, writer_stop),
+                args=(frame_state, frame_lock, proc, stop_event, writer_stop),
                 daemon=True,
             )
             writer_thread.start()
@@ -655,6 +685,7 @@ def run_desktop_stream(output_dir, stop_event):
         FFMPEG_PATH,
         "-y",
         "-loglevel", "warning",
+        "-thread_queue_size", "512",
         "-f", "gdigrab",
         "-framerate", "30",
         "-draw_mouse", "1",
@@ -689,10 +720,11 @@ def run_desktop_stream(output_dir, stop_event):
 # Flask Web ルーティング・サーバー起動
 # ==============================================================================
 
-def wait_for_m3u8(m3u8_file, timeout_sec=20):
-    """FFmpegが最初のHLSプレイリスト(.m3u8)を生成するまで最大20秒待機する"""
+def wait_for_stream_ready(stream_dir, timeout_sec=20):
+    """FFmpegがHLSプレイリスト(.m3u8)と最初のTSセグメント2本を生成するまで待機する"""
+    m3u8_file = stream_dir / "index.m3u8"
     for _ in range(int(timeout_sec * 2)):
-        if m3u8_file.exists():
+        if m3u8_file.exists() and len(list(stream_dir.glob("*.ts"))) >= 2:
             return True
         time.sleep(0.5)
     return False
@@ -749,7 +781,7 @@ def play():
         daemon=True
     ).start()
 
-    if not wait_for_m3u8(video_dir / "index.m3u8"):
+    if not wait_for_stream_ready(video_dir):
         return "YouTubeストリームの開始がタイムアウトしました。", 504
 
     return render_template(
@@ -778,7 +810,7 @@ def desktop():
         daemon=True
     ).start()
 
-    if not wait_for_m3u8(desktop_dir / "index.m3u8"):
+    if not wait_for_stream_ready(desktop_dir):
         return "デスクトップ配信の開始がタイムアウトしました。", 504
 
     return render_template(
