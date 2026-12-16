@@ -267,9 +267,9 @@ def search_youtube_api(query, limit=10):
 def append_audio_and_hls_args(ffmpeg_cmd, m3u8_path, video_filter=None):
     """
     FFmpegコマンドに音声入力とNew 3DS向けのHLS出力オプションを付与する。
-    - 映像: H.264 Main@L3.1 / yuv420p / 30fps（New 3DSハードウェアデコーダ上限に準拠）
+    - 映像: H.264 baseline@L3.1 / yuv420p / 30fps（New 3DSハードウェアデコーダ上限に準拠）
     - 音声: AAC-LC 44.1kHz ステレオ（AUDIO_DEVICE未設定時は無音トラックを自動生成）
-    - 配信: 1秒単位のTSセグメントを直近5本だけ保持し、古いセグメントは自動削除
+    - 配信: 2秒単位のTSセグメントを直近4本だけ保持し、古いセグメントは自動削除
     """
     if AUDIO_DEVICE:
         ffmpeg_cmd.extend([
@@ -290,7 +290,7 @@ def append_audio_and_hls_args(ffmpeg_cmd, m3u8_path, video_filter=None):
 
     ffmpeg_cmd.extend([
         "-c:v", "libx264",
-        "-profile:v", "main",
+        "-profile:v", "baseline",
         "-level", "3.1",
         "-pix_fmt", "yuv420p",
         "-preset", "ultrafast",
@@ -299,14 +299,14 @@ def append_audio_and_hls_args(ffmpeg_cmd, m3u8_path, video_filter=None):
         "-maxrate", "1000k",
         "-bufsize", "1600k",
         "-r", "30",
-        "-g", "30",
+        "-g", "60",
         "-c:a", "aac",
         "-b:a", "128k",
         "-ar", "44100",
         "-ac", "2",
         "-f", "hls",
-        "-hls_time", "1",
-        "-hls_list_size", "5",
+        "-hls_time", "2",
+        "-hls_list_size", "4",
         "-hls_flags", "delete_segments",
         str(m3u8_path),
     ])
@@ -515,7 +515,7 @@ def pipe_writer_loop(frame_state, frame_lock, first_frame_event, proc, stop_even
 
 def run_youtube_stream(video_id, output_dir, stop_event):
     """
-    Playwrightで専用ブラウザウィンドウを起動し、CDP Screencast経由で640x360映像を取得してHLS化する。
+    Playwrightで専用ブラウザウィンドウを起動し、CDP Screencast経由で400x224映像を取得してHLS化する。
     - --enable-automation を除外してプレーヤー側の自動操作検知エラーを防止
     - 配信終了時は専用プロファイルと一時セグメントを即座に削除
     """
@@ -523,7 +523,7 @@ def run_youtube_stream(video_id, output_dir, stop_event):
     m3u8_path = output_dir / "index.m3u8"
     profile_dir = output_dir / "chrome_profile"
     profile_dir.mkdir(parents=True, exist_ok=True)
-    target_w, target_h = 640, 360
+    target_w, target_h = 400, 224
 
     try:
         with sync_playwright() as p:
@@ -642,7 +642,7 @@ def run_youtube_stream(video_id, output_dir, stop_event):
 
 
 def run_desktop_stream(output_dir, stop_event):
-    """Windowsのプライマリモニターのみをgdigrabでキャプチャし、640x360のHLSへ変換する"""
+    """Windowsのプライマリモニターのみをgdigrabでキャプチャし、400x224のHLSへ変換する"""
     m3u8_path = output_dir / "index.m3u8"
     user32 = ctypes.windll.user32
 
@@ -663,7 +663,7 @@ def run_desktop_stream(output_dir, stop_event):
         "-video_size", f"{primary_w}x{primary_h}",
         "-i", "desktop",
     ]
-    scale_filter = "scale=640:360:force_original_aspect_ratio=decrease,pad=640:360:(ow-iw)/2:(oh-ih)/2"
+    scale_filter = "scale=400:224:force_original_aspect_ratio=decrease,pad=400:224:(ow-iw)/2:(oh-ih)/2"
     append_audio_and_hls_args(ffmpeg_cmd, m3u8_path, video_filter=scale_filter)
 
     proc = subprocess.Popen(ffmpeg_cmd, stdout=subprocess.DEVNULL)
